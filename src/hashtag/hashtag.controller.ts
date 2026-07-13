@@ -14,9 +14,10 @@ import { CreateHashtagDto } from './dto/create-hashtag.dto';
 import { UpdateHashtagDto } from './dto/update-hashtag.dto';
 import { QueryHashtagDto } from './dto/query-hashtag.dto';
 import { AuthGuard } from '@nestjs/passport';
-import { ApiBearerAuth } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { ApiResponse } from '@/common/helpers/api-response.helper';
 
+@ApiTags('Hashtag')
 @Controller('api/hashtag')
 @UseGuards(AuthGuard('jwt'))
 @ApiBearerAuth('JWT-auth')

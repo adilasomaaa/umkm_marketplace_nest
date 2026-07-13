@@ -3,7 +3,9 @@ import { KeranjangService } from './keranjang.service';
 import { CreateKeranjangDto } from './dto/create-keranjang.dto';
 import { UpdateKeranjangDto } from './dto/update-keranjang.dto';
 import { Public } from '@/auth/decorators/public.decorator';
+import { ApiTags } from '@nestjs/swagger';
 
+@ApiTags('Keranjang')
 @Controller('api/keranjang')
 export class KeranjangController {
   constructor(private readonly keranjangService: KeranjangService) {}
