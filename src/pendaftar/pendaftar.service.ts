@@ -1,8 +1,14 @@
-import { ConflictException, Injectable } from '@nestjs/common';
+import { generateTokoSlug } from '@/toko/toko-slug';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { buildDefaultPassword } from '@/common/helpers/default-password.helper';
 import * as bcrypt from 'bcrypt';
 import { CreatePendaftarDto } from './dto/create-pendaftar.dto';
 import { UpdatePendaftarDto } from './dto/update-pendaftar.dto';
-import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '@/prisma/prisma.service';
 import { EmailService } from '@/email/email.service';
 import { PendaftarQueryDto } from './dto/query-pendaftar.dto';
@@ -15,22 +21,23 @@ export class PendaftarService {
     private emailService: EmailService,
   ) {}
   async create(createPendaftarDto: CreatePendaftarDto) {
-    const { email, nama_pemilik } = createPendaftarDto;
+    const { email } = createPendaftarDto;
 
     const existingUser = await this.prisma.user.findFirst({
-      where: {
-        email: email,
-      },
+      where: { email },
     });
 
     const existingPendaftar = await this.prisma.pendaftar.findFirst({
-      where: {
-        email: email,
-      },
+      where: { email },
     });
 
-    if (existingUser || existingPendaftar) {
+    // Pendaftar yang pernah ditolak boleh mendaftar ulang dengan email yang sama.
+    if (existingUser || (existingPendaftar && existingPendaftar.status !== 'ditolak')) {
       throw new ConflictException('Email atau username sudah terdaftar.');
+    }
+
+    if (existingPendaftar) {
+      await this.prisma.pendaftar.delete({ where: { id: existingPendaftar.id } });
     }
 
     await this.prisma.pendaftar.create({
@@ -95,7 +102,7 @@ export class PendaftarService {
     });
 
     if (!data) {
-      throw new Error('Data client tidak ditemukan.');
+      throw new NotFoundException('Data pendaftar tidak ditemukan.');
     }
 
     return data;
@@ -106,111 +113,111 @@ export class PendaftarService {
 
     const pendaftar = await this.findOne(id);
 
-    await this.prisma.pendaftar.update({
-      where: { id: id },
-      data: {
-        status: status,
-      },
-    });
+    if (pendaftar.status !== 'menunggu') {
+      throw new BadRequestException(
+        `Pendaftar ini sudah ${pendaftar.status} dan tidak dapat diproses lagi.`,
+      );
+    }
 
-    if (status === 'diterima') {
-      const year = new Date().getFullYear();
-      const rawPassword = `12345678`;
-      const hashedPassword = await bcrypt.hash(rawPassword, 10);
-
-      let slug = pendaftar.nama_toko.toLowerCase().replace(/\s/g, '-');
-      let count = 1;
-      let foundSlug = await this.prisma.toko.findUnique({
-        where: { slug },
-      });
-
-      while (foundSlug) {
-        count++;
-        const newSlug = `${slug}-${count}`;
-        foundSlug = await this.prisma.toko.findUnique({
-          where: { slug: newSlug },
-        });
-
-        if (!foundSlug) {
-          slug = newSlug;
-          break;
-        }
+    if (status === 'ditolak') {
+      const catatan = updatePendaftarDto.catatan?.trim();
+      if (!catatan) {
+        throw new BadRequestException('Catatan penolakan wajib diisi.');
       }
 
-      const { user, toko } = await this.prisma.$transaction(async (prisma) => {
-        const user = await prisma.user.create({
-          data: {
-            email: pendaftar.email,
-            username: pendaftar.email,
-            password: hashedPassword,
-          },
-        });
-
-        const role = await prisma.role.findUnique({
-          where: { name: 'client' },
-        });
-
-        if (!role) {
-          throw new ConflictException('Role Pemilik Toko tidak ditemukan');
-        }
-
-        const userRole = await prisma.userRole.create({
-          data: {
-            userId: user.id,
-            roleId: role.id,
-          },
-        });
-
-        const toko = await prisma.toko.create({
-          data: {
-            nama_toko: pendaftar.nama_toko,
-            nib: pendaftar.nib,
-            slug: slug,
-          },
-        });
-
-        const cabang = await prisma.cabangToko.create({
-          data: {
-            nama_cabang: pendaftar.nama_toko,
-            tokoId: toko.id,
-            tipe: 'primer',
-            status: 'aktif',
-          },
-        });
-
-        await prisma.pemilikToko.create({
-          data: {
-            nama: pendaftar.nama_pemilik,
-            jabatan: 'Owner',
-            userId: user.id,
-            tokoId: toko.id,
-          },
-        });
-
-        return { user, toko };
+      await this.prisma.pendaftar.update({
+        where: { id },
+        data: { status: 'ditolak', catatan },
       });
 
       try {
-        await this.emailService.sendAcceptNotification(
-          pendaftar,
-          user as any,
-          rawPassword,
-        );
+        await this.emailService.sendRejectNotification(pendaftar, catatan);
       } catch (emailError) {
-        console.error(
-          'Transaksi database berhasil, tetapi email gagal terkirim:',
-          emailError,
-        );
+        console.error('Status ditolak tersimpan, tetapi email gagal terkirim:', emailError);
+        return { message: 'Pendaftar ditolak, tetapi email pemberitahuan gagal terkirim.' };
       }
 
-      return { message: 'Pendaftar telah diterima.' };
-    } else if (status === 'ditolak') {
-      await this.emailService.sendRejectNotification(pendaftar);
-
-      return { message: 'Pendaftar telah ditolak.' };
+      return { message: 'Pendaftar telah ditolak dan email pemberitahuan terkirim.' };
     }
 
-    return { message: 'Status berhasil diubah.' };
+    const existingUser = await this.prisma.user.findFirst({
+      where: { email: pendaftar.email },
+    });
+    if (existingUser) {
+      throw new ConflictException('Email pendaftar sudah dipakai akun lain.');
+    }
+
+    const rawPassword = buildDefaultPassword(pendaftar.nib, pendaftar.createdAt);
+    const hashedPassword = await bcrypt.hash(rawPassword, 10);
+    const slug = await generateTokoSlug(this.prisma, pendaftar.nama_toko);
+
+    // Status dan semua data akun dibuat dalam satu transaksi: gagal satu, batal semua.
+    const user = await this.prisma.$transaction(async (prisma) => {
+      const role = await prisma.role.findUnique({
+        where: { name: 'client' },
+      });
+      if (!role) {
+        throw new ConflictException('Role Pemilik Usaha tidak ditemukan');
+      }
+
+      const user = await prisma.user.create({
+        data: {
+          email: pendaftar.email,
+          username: pendaftar.email,
+          password: hashedPassword,
+        },
+      });
+
+      await prisma.userRole.create({
+        data: { userId: user.id, roleId: role.id },
+      });
+
+      const toko = await prisma.toko.create({
+        data: {
+          nama_toko: pendaftar.nama_toko,
+          nib: pendaftar.nib,
+          slug,
+        },
+      });
+
+      await prisma.cabangToko.create({
+        data: {
+          nama_cabang: pendaftar.nama_toko,
+          tokoId: toko.id,
+          tipe: 'primer',
+          status: 'aktif',
+        },
+      });
+
+      await prisma.pemilikToko.create({
+        data: {
+          nama: pendaftar.nama_pemilik,
+          jabatan: 'Owner',
+          userId: user.id,
+          tokoId: toko.id,
+        },
+      });
+
+      await prisma.pendaftar.update({
+        where: { id },
+        data: { status: 'diterima', catatan: null },
+      });
+
+      return user;
+    });
+
+    try {
+      await this.emailService.sendAcceptNotification(
+        pendaftar,
+        user.email,
+        rawPassword,
+      );
+    } catch (emailError) {
+      console.error('Akun berhasil dibuat, tetapi email gagal terkirim:', emailError);
+      return { message: 'Pendaftar diterima, tetapi email akun gagal terkirim.' };
+    }
+
+    return { message: 'Pendaftar diterima dan data akun telah dikirim ke email.' };
   }
 
   async remove(id: number) {

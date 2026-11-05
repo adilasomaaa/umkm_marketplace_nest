@@ -1,4 +1,5 @@
-import { NestFactory } from '@nestjs/core';
+import { HttpAdapterHost, NestFactory } from '@nestjs/core';
+import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { AppModule } from './app.module';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
@@ -18,6 +19,8 @@ async function bootstrap() {
   });
 
   
+  app.useGlobalFilters(new AllExceptionsFilter(app.get(HttpAdapterHost).httpAdapter));
+
   app.useGlobalPipes(
     new ValidationPipe({
       transform: true,
@@ -49,7 +52,15 @@ async function bootstrap() {
   console.log('Final Allowed CORS Origins:', origins);
 
   app.enableCors({
-    origin: origins,
+    origin: (origin, callback) => {
+      const allowed =
+        !origin ||
+        origins.some((o) => (o instanceof RegExp ? o.test(origin) : o === origin));
+      if (!allowed) {
+        console.warn(`[CORS] Origin ditolak: ${origin} (tambahkan ke CORS_ORIGINS di .env jika perlu)`);
+      }
+      callback(null, allowed);
+    },
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
     credentials: true,
   });

@@ -1,44 +1,33 @@
-import { Controller, Get, Post, Body, Patch, Param, Delete, Ip, Headers } from '@nestjs/common';
+import { Controller, Get, Post, Body, Patch, Param, Delete, Request } from '@nestjs/common';
+import { ApiBearerAuth } from '@nestjs/swagger';
 import { KeranjangService } from './keranjang.service';
 import { CreateKeranjangDto } from './dto/create-keranjang.dto';
 import { UpdateKeranjangDto } from './dto/update-keranjang.dto';
-import { Public } from '@/auth/decorators/public.decorator';
+import { HasRoles } from '@/auth/decorators/roles.decorator';
 
+@ApiBearerAuth('JWT-auth')
+@HasRoles('customer')
 @Controller('api/keranjang')
 export class KeranjangController {
   constructor(private readonly keranjangService: KeranjangService) {}
 
-  @Public()
   @Post()
-  create(
-    @Body() createKeranjangDto: CreateKeranjangDto,
-    @Ip() ip: string,
-    @Headers('x-cart-token') token: string
-  ) {
-    return this.keranjangService.create(createKeranjangDto, ip, token);
+  create(@Request() req: any, @Body() dto: CreateKeranjangDto) {
+    return this.keranjangService.create(req.user.id, dto);
   }
 
-  @Public()
   @Get()
-  findAll(@Headers('x-cart-token') token: string) {
-    return this.keranjangService.findAll(token);
+  findAll(@Request() req: any) {
+    return this.keranjangService.findAll(req.user.id);
   }
 
   @Patch(':id')
-  update(
-    @Param('id') id: string, 
-    @Body() updateKeranjangDto: UpdateKeranjangDto,
-    @Headers('x-cart-token') token: string
-  ) {
-    return this.keranjangService.update(+id, updateKeranjangDto, token);
+  update(@Request() req: any, @Param('id') id: string, @Body() dto: UpdateKeranjangDto) {
+    return this.keranjangService.update(req.user.id, +id, dto);
   }
 
-  @Public()
   @Delete(':id')
-  remove(
-    @Param('id') id: string,
-    @Headers('x-cart-token') token: string
-  ) {
-    return this.keranjangService.remove(+id, token);
+  remove(@Request() req: any, @Param('id') id: string) {
+    return this.keranjangService.remove(req.user.id, +id);
   }
 }

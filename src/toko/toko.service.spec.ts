@@ -1,7 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { TokoService } from './toko.service';
 import { PrismaService } from '@/prisma/prisma.service';
-import { ConfigService } from '@nestjs/config';
+import { EmailService } from '@/email/email.service';
 import { ConflictException } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 
@@ -9,7 +9,6 @@ jest.mock('bcrypt');
 
 describe('TokoService', () => {
   let service: TokoService;
-  let configService: jest.Mocked<ConfigService>;
 
   const mockTransactionPrisma = {
     user: {
@@ -41,8 +40,8 @@ describe('TokoService', () => {
     }),
   };
 
-  const mockConfigService = {
-    get: jest.fn(),
+  const mockEmailService = {
+    sendAcceptNotification: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -50,12 +49,11 @@ describe('TokoService', () => {
       providers: [
         TokoService,
         { provide: PrismaService, useValue: mockPrismaService },
-        { provide: ConfigService, useValue: mockConfigService },
+        { provide: EmailService, useValue: mockEmailService },
       ],
     }).compile();
 
     service = module.get<TokoService>(TokoService);
-    configService = module.get(ConfigService);
 
     jest.clearAllMocks();
   });
@@ -77,7 +75,7 @@ describe('TokoService', () => {
       mockPrismaService.user.findFirst.mockResolvedValue(null);
       mockPrismaService.toko.findUnique.mockResolvedValue(null);
 
-      mockConfigService.get.mockReturnValue('defaultPassword123');
+      jest.useFakeTimers().setSystemTime(new Date('2026-11-05T03:00:00Z'));
       (bcrypt.hash as jest.Mock).mockResolvedValue('hashedDefaultPassword');
 
       const mockCreatedUser = { id: 10, email: createDto.email };
@@ -101,13 +99,18 @@ describe('TokoService', () => {
       expect(mockPrismaService.toko.findUnique).toHaveBeenCalledWith({
         where: { slug: 'toko-budi' },
       });
-      expect(mockConfigService.get).toHaveBeenCalledWith('PASSWORD_DEFAULT');
-      expect(bcrypt.hash).toHaveBeenCalledWith('defaultPassword123', 10);
+      jest.useRealTimers();
+      expect(bcrypt.hash).toHaveBeenCalledWith('123456789005112026', 10);
+      expect(mockEmailService.sendAcceptNotification).toHaveBeenCalledWith(
+        createDto,
+        createDto.email,
+        '123456789005112026',
+      );
 
       expect(mockTransactionPrisma.user.create).toHaveBeenCalledWith({
         data: {
           email: createDto.email,
-          username: createDto.nama_pemilik,
+          username: createDto.email,
           password: 'hashedDefaultPassword',
         },
       });

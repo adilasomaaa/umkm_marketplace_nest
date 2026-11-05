@@ -2,7 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { PendaftarService } from './pendaftar.service';
 import { PrismaService } from '@/prisma/prisma.service';
 import { EmailService } from '@/email/email.service';
-import { ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 
 jest.mock('bcrypt');
@@ -29,6 +29,9 @@ describe('PendaftarService', () => {
     },
     pemilikToko: {
       create: jest.fn(),
+    },
+    pendaftar: {
+      update: jest.fn(),
     },
   };
 
@@ -124,9 +127,19 @@ describe('PendaftarService', () => {
 
     it('should throw ConflictException if pendaftar email already exists', async () => {
       mockPrismaService.user.findFirst.mockResolvedValue(null);
-      mockPrismaService.pendaftar.findFirst.mockResolvedValue({ id: 2, email: createDto.email });
+      mockPrismaService.pendaftar.findFirst.mockResolvedValue({ id: 2, email: createDto.email, status: 'menunggu' });
 
       await expect(service.create(createDto)).rejects.toThrow(ConflictException);
+    });
+
+    it('should allow a rejected registrant to register again', async () => {
+      mockPrismaService.user.findFirst.mockResolvedValue(null);
+      mockPrismaService.pendaftar.findFirst.mockResolvedValue({ id: 2, email: createDto.email, status: 'ditolak' });
+
+      await service.create(createDto);
+
+      expect(mockPrismaService.pendaftar.delete).toHaveBeenCalledWith({ where: { id: 2 } });
+      expect(mockPrismaService.pendaftar.create).toHaveBeenCalled();
     });
   });
 
@@ -180,7 +193,7 @@ describe('PendaftarService', () => {
     it('should throw Error if not found', async () => {
       mockPrismaService.pendaftar.findUnique.mockResolvedValue(null);
 
-      await expect(service.findOne(1)).rejects.toThrow('Data client tidak ditemukan.');
+      await expect(service.findOne(1)).rejects.toThrow('Data pendaftar tidak ditemukan.');
     });
   });
 
@@ -192,10 +205,12 @@ describe('PendaftarService', () => {
       nama_toko: 'Toko Budi',
       nib: '12345',
       status: 'menunggu',
+      createdAt: new Date('2026-11-05T03:00:00Z'),
     };
 
-    it('should successfully update status to diterima, create user/toko, and send email', async () => {
+    it('should accept, create account in one transaction, and email NIB+date password', async () => {
       mockPrismaService.pendaftar.findUnique.mockResolvedValue(mockPendaftar);
+      mockPrismaService.user.findFirst.mockResolvedValue(null);
       mockPrismaService.toko.findUnique.mockResolvedValue(null);
       (bcrypt.hash as jest.Mock).mockResolvedValue('hashedPassword');
 
@@ -207,12 +222,14 @@ describe('PendaftarService', () => {
       mockTransactionPrisma.role.findUnique.mockResolvedValue(mockRole);
       mockTransactionPrisma.toko.create.mockResolvedValue(mockToko);
 
-      const result = await service.update(5, { status: 'diterima' as any });
+      const result = await service.update(5, { status: 'diterima' });
 
-      expect(result).toEqual({ message: 'Pendaftar telah diterima.' });
-      expect(mockPrismaService.pendaftar.update).toHaveBeenCalledWith({
+      expect(result).toEqual({ message: 'Pendaftar diterima dan data akun telah dikirim ke email.' });
+      expect(bcrypt.hash).toHaveBeenCalledWith('1234505112026', 10);
+      expect(mockPrismaService.pendaftar.update).not.toHaveBeenCalled();
+      expect(mockTransactionPrisma.pendaftar.update).toHaveBeenCalledWith({
         where: { id: 5 },
-        data: { status: 'diterima' },
+        data: { status: 'diterima', catatan: null },
       });
       expect(mockTransactionPrisma.user.create).toHaveBeenCalledWith({
         data: {
@@ -221,21 +238,11 @@ describe('PendaftarService', () => {
           password: 'hashedPassword',
         },
       });
-      expect(mockTransactionPrisma.role.findUnique).toHaveBeenCalledWith({
-        where: { name: 'client' },
-      });
       expect(mockTransactionPrisma.userRole.create).toHaveBeenCalledWith({
-        data: {
-          userId: mockUser.id,
-          roleId: mockRole.id,
-        },
+        data: { userId: mockUser.id, roleId: mockRole.id },
       });
       expect(mockTransactionPrisma.toko.create).toHaveBeenCalledWith({
-        data: {
-          nama_toko: mockPendaftar.nama_toko,
-          nib: mockPendaftar.nib,
-          slug: 'toko-budi',
-        },
+        data: { nama_toko: mockPendaftar.nama_toko, nib: mockPendaftar.nib, slug: 'toko-budi' },
       });
       expect(mockTransactionPrisma.cabangToko.create).toHaveBeenCalledWith({
         data: {
@@ -255,36 +262,48 @@ describe('PendaftarService', () => {
       });
       expect(emailService.sendAcceptNotification).toHaveBeenCalledWith(
         mockPendaftar,
-        mockUser,
-        '12345678',
+        mockUser.email,
+        '1234505112026',
       );
     });
 
-    it('should successfully update status to ditolak and send reject email', async () => {
+    it('should not touch status when the role is missing', async () => {
       mockPrismaService.pendaftar.findUnique.mockResolvedValue(mockPendaftar);
+      mockPrismaService.user.findFirst.mockResolvedValue(null);
+      mockPrismaService.toko.findUnique.mockResolvedValue(null);
+      mockTransactionPrisma.role.findUnique.mockResolvedValue(null);
 
-      const result = await service.update(5, { status: 'ditolak' as any });
-
-      expect(result).toEqual({ message: 'Pendaftar telah ditolak.' });
-      expect(mockPrismaService.pendaftar.update).toHaveBeenCalledWith({
-        where: { id: 5 },
-        data: { status: 'ditolak' },
-      });
-      expect(emailService.sendRejectNotification).toHaveBeenCalledWith(mockPendaftar);
+      await expect(service.update(5, { status: 'diterima' })).rejects.toThrow(ConflictException);
+      expect(mockTransactionPrisma.pendaftar.update).not.toHaveBeenCalled();
+      expect(mockPrismaService.pendaftar.update).not.toHaveBeenCalled();
     });
 
-    it('should change status to something else (e.g. menunggu) without creating user/toko', async () => {
+    it('should reject with a note and email that note', async () => {
       mockPrismaService.pendaftar.findUnique.mockResolvedValue(mockPendaftar);
+      const catatan = 'NIB tidak terdaftar di OSS.';
 
-      const result = await service.update(5, { status: 'menunggu' as any });
+      const result = await service.update(5, { status: 'ditolak', catatan: `  ${catatan} ` });
 
-      expect(result).toEqual({ message: 'Status berhasil diubah.' });
+      expect(result).toEqual({ message: 'Pendaftar telah ditolak dan email pemberitahuan terkirim.' });
       expect(mockPrismaService.pendaftar.update).toHaveBeenCalledWith({
         where: { id: 5 },
-        data: { status: 'menunggu' },
+        data: { status: 'ditolak', catatan },
       });
-      expect(emailService.sendAcceptNotification).not.toHaveBeenCalled();
-      expect(emailService.sendRejectNotification).not.toHaveBeenCalled();
+      expect(emailService.sendRejectNotification).toHaveBeenCalledWith(mockPendaftar, catatan);
+    });
+
+    it('should refuse to reject without a note', async () => {
+      mockPrismaService.pendaftar.findUnique.mockResolvedValue(mockPendaftar);
+
+      await expect(service.update(5, { status: 'ditolak', catatan: '   ' })).rejects.toThrow(BadRequestException);
+      expect(mockPrismaService.pendaftar.update).not.toHaveBeenCalled();
+    });
+
+    it('should refuse to process a registrant that is no longer pending', async () => {
+      mockPrismaService.pendaftar.findUnique.mockResolvedValue({ ...mockPendaftar, status: 'diterima' });
+
+      await expect(service.update(5, { status: 'diterima' })).rejects.toThrow(BadRequestException);
+      expect(mockTransactionPrisma.user.create).not.toHaveBeenCalled();
     });
   });
 

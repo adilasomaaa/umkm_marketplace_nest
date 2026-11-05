@@ -10,6 +10,8 @@ async function main() {
   // 1. Bersihkan database terlebih dahulu untuk menghindari constraint violation
   console.log('Membersihkan data lama di database...');
   await prisma.verificationCode.deleteMany({});
+  await prisma.pesanan.deleteMany({});
+  await prisma.keranjang.deleteMany({});
   await prisma.activeToken.deleteMany({});
   await prisma.userRole.deleteMany({});
   await prisma.rolePermission.deleteMany({});
@@ -71,6 +73,7 @@ async function main() {
       'kelola_sosial_media',
       'kelola_produk',
     ],
+    customer: [],
   };
 
   const roleInstances: Record<string, any> = {};

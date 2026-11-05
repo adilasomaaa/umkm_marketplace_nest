@@ -81,7 +81,7 @@ export class PemilikTokoService {
     );
 
     return {
-      message: 'Pemilik Toko berhasil dibuat',
+      message: 'Pemilik Usaha berhasil dibuat',
       data: pemilik,
     };
   }
@@ -169,18 +169,33 @@ export class PemilikTokoService {
     });
 
     if (!data) {
-      throw new Error('Pemilik Toko tidak ditemukan');
+      throw new NotFoundException('Pemilik Usaha tidak ditemukan');
     }
 
     return data;
+  }
+
+  /** Toko harus selalu punya minimal satu personil yang bisa mengelolanya. */
+  private async assertBukanPersonilTerakhir(tokoId: number, aksi: string) {
+    const jumlah = await this.prisma.pemilikToko.count({ where: { tokoId } });
+    if (jumlah <= 1) {
+      throw new BadRequestException(
+        `Personil tidak dapat ${aksi} karena hanya ada satu personil di toko ini. Tambahkan personil lain terlebih dahulu.`,
+      );
+    }
   }
 
   async update(
     id: number,
     updatePemilikTokoDto: UpdatePemilikTokoDto,
     photo?: Express.Multer.File,
+    user?: AuthorizedUser,
   ) {
     const pemilikToko = await this.findOne(id);
+
+    if (user?.roles?.name !== 'admin') {
+      await this.assertBukanPersonilTerakhir(pemilikToko.tokoId, 'diperbarui');
+    }
 
     const { userId } = pemilikToko;
     const { nama, email, status, ...pemilikTokoProperties } =
@@ -237,8 +252,12 @@ export class PemilikTokoService {
     }
   }
 
-  async remove(id: number) {
-    await this.findOne(id);
+  async remove(id: number, user?: AuthorizedUser) {
+    const target = await this.findOne(id);
+
+    if (user?.roles?.name !== 'admin') {
+      await this.assertBukanPersonilTerakhir(target.tokoId, 'dihapus');
+    }
 
     const data = await this.prisma.$transaction(async (prisma) => {
       const pemilikToko = await prisma.pemilikToko.delete({

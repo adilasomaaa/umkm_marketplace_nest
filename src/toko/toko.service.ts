@@ -1,3 +1,4 @@
+import { generateTokoSlug } from './toko-slug';
 import { PrismaService } from './../prisma/prisma.service';
 import {
   ConflictException,
@@ -8,9 +9,10 @@ import { CreateTokoDto } from './dto/create-toko.dto';
 import { UpdateTokoDto } from './dto/update-toko.dto';
 import { TokoQueryDto } from './dto/toko-query.dto';
 import { Prisma } from '@prisma/client';
-import { ConfigService } from '@nestjs/config';
 import { UpdateTokoClientDto } from './dto/update-toko-client.dto';
 import * as bcrypt from 'bcrypt';
+import { EmailService } from '@/email/email.service';
+import { buildDefaultPassword } from '@/common/helpers/default-password.helper';
 import * as fs from 'fs';
 import { join } from 'path';
 
@@ -18,7 +20,7 @@ import { join } from 'path';
 export class TokoService {
   constructor(
     private prismaService: PrismaService,
-    private configService: ConfigService,
+    private emailService: EmailService,
   ) {}
   async create(createTokoDto: CreateTokoDto) {
     const { email } = createTokoDto;
@@ -31,34 +33,16 @@ export class TokoService {
       throw new ConflictException('Email sudah terdaftar');
     }
 
-    let slug = createTokoDto.nama_toko.toLowerCase().replace(/\s/g, '-');
-    let count = 1;
-    let foundSlug = await this.prismaService.toko.findUnique({
-      where: { slug },
-    });
+    const slug = await generateTokoSlug(this.prismaService, createTokoDto.nama_toko);
 
-    while (foundSlug) {
-      count++;
-      const newSlug = `${slug}-${count}`;
-      foundSlug = await this.prismaService.toko.findUnique({
-        where: { slug: newSlug },
-      });
-
-      if (!foundSlug) {
-        slug = newSlug;
-        break;
-      }
-    }
-
-    const defaultPassword =
-      this.configService.get<string>('PASSWORD_DEFAULT') || '12345678';
+    const defaultPassword = buildDefaultPassword(createTokoDto.nib, new Date());
     const hashedPassword = await bcrypt.hash(defaultPassword, 10);
 
     const data = await this.prismaService.$transaction(async (prisma) => {
       const user = await prisma.user.create({
         data: {
           email: createTokoDto.email,
-          username: createTokoDto.nama_pemilik,
+          username: createTokoDto.email,
           password: hashedPassword,
         },
       });
@@ -68,7 +52,7 @@ export class TokoService {
       });
 
       if (!role) {
-        throw new ConflictException('Role Pemilik Toko tidak ditemukan');
+        throw new ConflictException('Role Pemilik Usaha tidak ditemukan');
       }
 
       const userRole = await prisma.userRole.create({
@@ -104,6 +88,16 @@ export class TokoService {
 
       return toko;
     });
+
+    try {
+      await this.emailService.sendAcceptNotification(
+        createTokoDto,
+        createTokoDto.email,
+        defaultPassword,
+      );
+    } catch (emailError) {
+      console.error('Toko berhasil dibuat, tetapi email akun gagal terkirim:', emailError);
+    }
 
     return data;
   }
@@ -267,24 +261,7 @@ export class TokoService {
   async update(id: number, updateTokoDto: UpdateTokoDto) {
     const { nama_toko } = updateTokoDto;
 
-    let slug = nama_toko.toLowerCase().replace(/\s/g, '-');
-    let count = 1;
-    let foundSlug = await this.prismaService.toko.findUnique({
-      where: { slug },
-    });
-
-    while (foundSlug && foundSlug.id !== id) {
-      count++;
-      const newSlug = `${slug}-${count}`;
-      foundSlug = await this.prismaService.toko.findUnique({
-        where: { slug: newSlug },
-      });
-
-      if (!foundSlug) {
-        slug = newSlug;
-        break;
-      }
-    }
+    const slug = await generateTokoSlug(this.prismaService, nama_toko, id);
 
     return await this.prismaService.toko.update({
       where: { id: id },

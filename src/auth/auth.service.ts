@@ -1,4 +1,5 @@
 import {
+  Logger,
   BadRequestException,
   ConflictException,
   ForbiddenException,
@@ -13,6 +14,7 @@ import { PrismaService } from '@/prisma/prisma.service';
 import { EmailService } from '@/email/email.service';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { User } from '@prisma/client';
+import { OAuth2Client } from 'google-auth-library';
 
 @Injectable()
 export class AuthService {
@@ -63,6 +65,83 @@ export class AuthService {
     };
   }
 
+  private googleClient = new OAuth2Client();
+  private readonly logger = new Logger('GoogleAuth');
+
+  async loginWithGoogle(credential: string) {
+    const clientId = this.configService.get<string>('GOOGLE_CLIENT_ID');
+    if (!clientId) {
+      throw new Error('GOOGLE_CLIENT_ID is not defined in environment variables');
+    }
+
+    let payload;
+    try {
+      const ticket = await this.googleClient.verifyIdToken({
+        idToken: credential,
+        audience: clientId,
+      });
+      payload = ticket.getPayload();
+    } catch (error) {
+      // Penyebab umum: GOOGLE_CLIENT_ID backend != VITE_GOOGLE_CLIENT_ID frontend, atau token kedaluwarsa.
+      this.logger.warn(
+        `Verifikasi ID token gagal (audience=${clientId}): ${error instanceof Error ? error.message : error}`,
+      );
+      throw new UnauthorizedException('Token Google tidak valid');
+    }
+    this.logger.log(`Token valid untuk ${payload?.email}`);
+
+    if (!payload?.email || !payload.email_verified) {
+      throw new UnauthorizedException('Email Google belum terverifikasi');
+    }
+
+    const profile = {
+      username: payload.name || payload.email,
+      photo: payload.picture ?? null,
+    };
+
+    const existing = await this.prisma.user.findUnique({
+      where: { email: payload.email },
+      include: { userRole: { include: { role: true } } },
+    });
+
+    let userId: number;
+    if (existing) {
+      const isCustomer = existing.userRole.some((ur) => ur.role.name === 'customer');
+      if (!isCustomer) {
+        this.logger.warn(`${payload.email} ditolak: terdaftar sebagai pengelola toko`);
+        throw new ForbiddenException(
+          'Email ini terdaftar sebagai pengelola toko, silakan login dengan password.',
+        );
+      }
+      await this.prisma.user.update({ where: { id: existing.id }, data: profile });
+      userId = existing.id;
+    } else {
+      const role = await this.prisma.role.findUnique({ where: { name: 'customer' } });
+      if (!role) {
+        throw new Error('Role customer belum dibuat (jalankan migrasi/seed)');
+      }
+      const created = await this.prisma.user.create({
+        data: {
+          email: payload.email,
+          ...profile,
+          verifiedAt: new Date(),
+          userRole: { create: { roleId: role.id } },
+        },
+      });
+      userId = created.id;
+      this.logger.log(`Akun customer baru dibuat: ${payload.email} (id=${userId})`);
+    }
+
+    return this.login({ id: userId, email: payload.email });
+  }
+
+  async updateProfil(userId: number, dto: { nomor_hp: string }) {
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { nomor_hp: dto.nomor_hp },
+    });
+  }
+
   async getProfile(user: User) {
     const fullUser = await this.prisma.user.findUnique({
       where: {
@@ -94,12 +173,23 @@ export class AuthService {
     if (fullUser) {
       const { password, ...result } = fullUser;
 
+      const credential = await this.prisma.raw.user.findUnique({
+        where: { id: user.id },
+        select: { password: true },
+      });
+
       const primaryUserRole =
         fullUser.userRole.length > 0 ? fullUser.userRole[0] : null;
 
       const primaryRoleName = primaryUserRole
         ? primaryUserRole.role.name
         : null;
+
+      // Pengingat password awal hanya untuk non-admin.
+      const mustChangePassword =
+        primaryRoleName !== 'admin' &&
+        !!credential?.password &&
+        !fullUser.passwordChangedAt;
 
       let tokoData: any = null;
 
@@ -125,6 +215,7 @@ export class AuthService {
         ...result,
         toko: tokoData, // Tambahkan data toko ke hasil
         roles,
+        mustChangePassword,
       };
     }
 
@@ -139,16 +230,40 @@ export class AuthService {
     });
   }
 
+  async updateAkun(userId: number, dto: { nama: string }) {
+    const pemilik = await this.prisma.pemilikToko.findUnique({
+      where: { userId },
+    });
+
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: userId },
+        data: { username: dto.nama },
+      }),
+      ...(pemilik
+        ? [
+            this.prisma.pemilikToko.update({
+              where: { id: pemilik.id },
+              data: { nama: dto.nama },
+            }),
+          ]
+        : []),
+    ]);
+  }
+
   async changePassword(
     id: number,
     changePasswordDto: ChangePasswordDto,
   ): Promise<void> {
-    const user = await this.prisma.user.findUnique({
-      where: { id: id },
+    // Klien biasa menyembunyikan kolom password, jadi baca lewat raw.
+    const user = await this.prisma.raw.user.findUnique({
+      where: { id },
     });
 
     if (!user || !user.password) {
-      throw new NotFoundException('User not found');
+      throw new BadRequestException(
+        'Akun ini masuk dengan Google dan tidak memiliki password.',
+      );
     }
 
     const isPasswordValid = await bcrypt.compare(
@@ -156,7 +271,13 @@ export class AuthService {
       user.password,
     );
     if (!isPasswordValid) {
-      throw new BadRequestException('Current password is incorrect');
+      throw new BadRequestException('Password saat ini salah.');
+    }
+
+    if (changePasswordDto.currentPassword === changePasswordDto.newPassword) {
+      throw new BadRequestException(
+        'Password baru harus berbeda dari password saat ini.',
+      );
     }
 
     const hashedNewPassword = await bcrypt.hash(
@@ -165,8 +286,8 @@ export class AuthService {
     );
 
     await this.prisma.user.update({
-      where: { id: id },
-      data: { password: hashedNewPassword },
+      where: { id },
+      data: { password: hashedNewPassword, passwordChangedAt: new Date() },
     });
   }
 }

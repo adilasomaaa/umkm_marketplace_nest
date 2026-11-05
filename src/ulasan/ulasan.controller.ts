@@ -1,7 +1,6 @@
 import {
   Controller,
   Get,
-  Post,
   Body,
   Patch,
   Param,
@@ -10,7 +9,6 @@ import {
   Query,
 } from '@nestjs/common';
 import { UlasanService } from './ulasan.service';
-import { CreateUlasanDto } from './dto/create-ulasan.dto';
 import { UpdateUlasanDto } from './dto/update-ulasan.dto';
 import { AuthGuard } from '@nestjs/passport';
 import { ApiBearerAuth } from '@nestjs/swagger';
@@ -21,13 +19,6 @@ import { Public } from '@/auth/decorators/public.decorator';
 @Controller('api/ulasan')
 export class UlasanController {
   constructor(private readonly ulasanService: UlasanService) {}
-
-  @Post()
-  @Public()
-  async create(@Body() createUlasanDto: CreateUlasanDto) {
-    await this.ulasanService.create(createUlasanDto);
-    return ApiResponse.success('ulasan berhasil dibuat');
-  }
 
   @UseGuards(AuthGuard('jwt'))
   @ApiBearerAuth('JWT-auth')

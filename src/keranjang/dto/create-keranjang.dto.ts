@@ -1,9 +1,10 @@
-import { IsNotEmpty, IsNumber } from 'class-validator';
+import { IsNotEmpty, IsNumber, IsOptional, Min } from 'class-validator';
 
 export class CreateKeranjangDto {
-  @IsNotEmpty()
+  // Tidak dipakai lagi (toko diambil dari produk); dibiarkan opsional untuk kompatibilitas.
+  @IsOptional()
   @IsNumber()
-  tokoId: number;
+  tokoId?: number;
 
   @IsNotEmpty()
   @IsNumber()
@@ -11,5 +12,6 @@ export class CreateKeranjangDto {
 
   @IsNotEmpty()
   @IsNumber()
+  @Min(1)
   quantiti: number;
 }

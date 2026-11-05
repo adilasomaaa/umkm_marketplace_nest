@@ -37,7 +37,7 @@ export class PemilikTokoController {
   async findAll(@Query() query: QueryPemilikTokoDto, @Req() req: any) {
     const result = await this.pemilikTokoService.findAll(query, req.user);
     return ApiResponse.successWithPaginate(
-      'Data pemilik toko berhasil diambil',
+      'Data pemilik usaha berhasil diambil',
       result.data,
       result.meta,
     );
@@ -47,7 +47,7 @@ export class PemilikTokoController {
   async findOne(@Param('id') id: string) {
     const data = await this.pemilikTokoService.findOne(+id);
     return ApiResponse.successWithData(
-      'Data pemilik toko berhasil diambil',
+      'Data pemilik usaha berhasil diambil',
       data,
     );
   }
@@ -63,15 +63,16 @@ export class PemilikTokoController {
   async update(
     @Param('id') id: string,
     @Body() updatePemilikTokoDto: UpdatePemilikTokoDto,
+    @Req() req: any,
     @UploadedFile() photo?: Express.Multer.File,
   ) {
-    await this.pemilikTokoService.update(+id, updatePemilikTokoDto, photo);
-    return ApiResponse.success('Data pemilik toko berhasil diperbarui');
+    await this.pemilikTokoService.update(+id, updatePemilikTokoDto, photo, req.user);
+    return ApiResponse.success('Data pemilik usaha berhasil diperbarui');
   }
 
   @Delete(':id')
-  async remove(@Param('id') id: string) {
-    await this.pemilikTokoService.remove(+id);
-    return ApiResponse.success('Data pemilik toko berhasil dihapus');
+  async remove(@Param('id') id: string, @Req() req: any) {
+    await this.pemilikTokoService.remove(+id, req.user);
+    return ApiResponse.success('Data pemilik usaha berhasil dihapus');
   }
 }

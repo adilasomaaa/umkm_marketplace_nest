@@ -6,10 +6,12 @@ import {
   Patch,
   Param,
   Delete,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
 import { DashboardService } from './dashboard.service';
+import { RingkasanAdminQueryDto } from './dto/ringkasan-admin.dto';
 import { CreateDashboardDto } from './dto/create-dashboard.dto';
 import { UpdateDashboardDto } from './dto/update-dashboard.dto';
 import { HasRoles } from '@/auth/decorators/roles.decorator';
@@ -31,6 +33,15 @@ export class DashboardController {
       'Data dashboard berhasil diambil',
       result,
     );
+  }
+
+  @Get('admin/ringkasan')
+  @HasRoles('admin')
+  @UseGuards(AuthGuard('jwt'))
+  @ApiBearerAuth('JWT-auth')
+  async ringkasanAdmin(@Query() query: RingkasanAdminQueryDto) {
+    const result = await this.dashboardService.ringkasanAdmin(query.hari);
+    return ApiResponse.successWithData('Ringkasan dashboard berhasil diambil', result);
   }
 
   @Get('admin')

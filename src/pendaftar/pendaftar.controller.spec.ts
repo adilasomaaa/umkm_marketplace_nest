@@ -101,7 +101,7 @@ describe('PendaftarController', () => {
 
   describe('update', () => {
     it('should update registrant status and return message', async () => {
-      const dto: UpdatePendaftarDto = { status: 'diterima' as any };
+      const dto: UpdatePendaftarDto = { status: 'diterima' };
       mockPendaftarService.update.mockResolvedValue({ message: 'Pendaftar telah diterima.' });
 
       const result = await controller.update('5', dto);

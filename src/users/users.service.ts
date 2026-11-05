@@ -93,7 +93,7 @@ export class UsersService {
 
     await this.prismaService.user.update({
       where: { id },
-      data: { password: hashedPassword },
+      data: { password: hashedPassword, passwordChangedAt: null },
     });
 
     return { message: 'Password berhasil direset ke default.' };

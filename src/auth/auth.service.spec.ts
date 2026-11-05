@@ -31,6 +31,11 @@ describe('AuthService', () => {
     toko: {
       findUnique: jest.fn(),
     },
+    pemilikToko: {
+      findUnique: jest.fn(),
+      update: jest.fn(),
+    },
+    $transaction: jest.fn((ops) => Promise.all(ops)),
   };
 
   const mockJwtService = {
@@ -141,6 +146,7 @@ describe('AuthService', () => {
       const mockToko = { id: 42, nama_toko: 'Toko Keren' };
 
       mockPrismaService.user.findUnique.mockResolvedValue(mockFullUser);
+      mockPrismaService.raw.user.findUnique.mockResolvedValue({ password: 'hashed_password' });
       mockPrismaService.toko.findUnique.mockResolvedValue(mockToko);
 
       const result = await service.getProfile(mockUser);
@@ -156,6 +162,7 @@ describe('AuthService', () => {
           name: 'client',
           rolePermissions: ['read:dashboard', 'write:produk'],
         },
+        mustChangePassword: true,
       });
       expect(mockPrismaService.user.findUnique).toHaveBeenCalledWith({
         where: { id: mockUser.id },
@@ -186,13 +193,14 @@ describe('AuthService', () => {
       });
     });
 
-    it('should return profile without toko info if user is not client', async () => {
+    it('should return profile without toko info and no password reminder for admin', async () => {
       const mockUser = { id: 2, email: 'admin@example.com' } as any;
       const mockFullUser = {
         id: 2,
         email: 'admin@example.com',
         username: 'admin_username',
         password: 'hashed_password',
+        passwordChangedAt: null,
         pemilikToko: null,
         userRole: [
           {
@@ -205,11 +213,13 @@ describe('AuthService', () => {
       };
 
       mockPrismaService.user.findUnique.mockResolvedValue(mockFullUser);
+      mockPrismaService.raw.user.findUnique.mockResolvedValue({ password: 'hashed_password' });
 
       const result = await service.getProfile(mockUser);
 
       expect(result).toEqual({
         id: 2,
+        passwordChangedAt: mockFullUser.passwordChangedAt,
         email: 'admin@example.com',
         username: 'admin_username',
         pemilikToko: null,
@@ -219,6 +229,7 @@ describe('AuthService', () => {
           name: 'admin',
           rolePermissions: [],
         },
+        mustChangePassword: false,
       });
       expect(mockPrismaService.toko.findUnique).not.toHaveBeenCalled();
     });
@@ -241,10 +252,37 @@ describe('AuthService', () => {
     });
   });
 
+  describe('updateAkun', () => {
+    it('should rename the user and the linked store personnel', async () => {
+      mockPrismaService.pemilikToko.findUnique.mockResolvedValue({ id: 7, userId: 1 });
+
+      await service.updateAkun(1, { nama: 'Budi Baru' });
+
+      expect(mockPrismaService.user.update).toHaveBeenCalledWith({
+        where: { id: 1 },
+        data: { username: 'Budi Baru' },
+      });
+      expect(mockPrismaService.pemilikToko.update).toHaveBeenCalledWith({
+        where: { id: 7 },
+        data: { nama: 'Budi Baru' },
+      });
+    });
+
+    it('should only rename the user when there is no personnel record', async () => {
+      mockPrismaService.pemilikToko.findUnique.mockResolvedValue(null);
+
+      await service.updateAkun(2, { nama: 'Admin' });
+
+      expect(mockPrismaService.user.update).toHaveBeenCalledTimes(1);
+      expect(mockPrismaService.pemilikToko.update).not.toHaveBeenCalled();
+    });
+  });
+
   describe('changePassword', () => {
-    it('should update password successfully', async () => {
+    it('should update password and mark it as changed', async () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-11-05T03:00:00Z'));
       const mockUser = { id: 1, password: 'oldHashedPassword' };
-      mockPrismaService.user.findUnique.mockResolvedValue(mockUser);
+      mockPrismaService.raw.user.findUnique.mockResolvedValue(mockUser);
       (bcrypt.compare as jest.Mock).mockResolvedValue(true);
       (bcrypt.hash as jest.Mock).mockResolvedValue('newHashedPassword');
 
@@ -252,30 +290,33 @@ describe('AuthService', () => {
         currentPassword: 'currentPassword123',
         newPassword: 'newPassword123',
       });
+      jest.useRealTimers();
 
-      expect(mockPrismaService.user.findUnique).toHaveBeenCalledWith({ where: { id: 1 } });
+      expect(mockPrismaService.raw.user.findUnique).toHaveBeenCalledWith({ where: { id: 1 } });
       expect(bcrypt.compare).toHaveBeenCalledWith('currentPassword123', 'oldHashedPassword');
       expect(bcrypt.hash).toHaveBeenCalledWith('newPassword123', 10);
       expect(mockPrismaService.user.update).toHaveBeenCalledWith({
         where: { id: 1 },
-        data: { password: 'newHashedPassword' },
+        data: {
+          password: 'newHashedPassword',
+          passwordChangedAt: new Date('2026-11-05T03:00:00Z'),
+        },
       });
     });
 
-    it('should throw NotFoundException if user is not found', async () => {
-      mockPrismaService.user.findUnique.mockResolvedValue(null);
+    it('should throw BadRequestException if user has no password (Google account)', async () => {
+      mockPrismaService.raw.user.findUnique.mockResolvedValue({ id: 1, password: null });
 
       await expect(
         service.changePassword(1, {
           currentPassword: 'currentPassword123',
           newPassword: 'newPassword123',
         }),
-      ).rejects.toThrow(NotFoundException);
+      ).rejects.toThrow(BadRequestException);
     });
 
     it('should throw BadRequestException if current password is incorrect', async () => {
-      const mockUser = { id: 1, password: 'oldHashedPassword' };
-      mockPrismaService.user.findUnique.mockResolvedValue(mockUser);
+      mockPrismaService.raw.user.findUnique.mockResolvedValue({ id: 1, password: 'oldHashedPassword' });
       (bcrypt.compare as jest.Mock).mockResolvedValue(false);
 
       await expect(
@@ -284,6 +325,19 @@ describe('AuthService', () => {
           newPassword: 'newPassword123',
         }),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it('should reject a new password equal to the current one', async () => {
+      mockPrismaService.raw.user.findUnique.mockResolvedValue({ id: 1, password: 'oldHashedPassword' });
+      (bcrypt.compare as jest.Mock).mockResolvedValue(true);
+
+      await expect(
+        service.changePassword(1, {
+          currentPassword: 'samePassword1',
+          newPassword: 'samePassword1',
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockPrismaService.user.update).not.toHaveBeenCalled();
     });
   });
 });

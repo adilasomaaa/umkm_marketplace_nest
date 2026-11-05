@@ -27,6 +27,7 @@ import { UlasanModule } from './ulasan/ulasan.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { HashtagModule } from './hashtag/hashtag.module';
 import { KeranjangModule } from './keranjang/keranjang.module';
+import { PesananModule } from './pesanan/pesanan.module';
 
 @Module({
   imports: [
@@ -74,6 +75,7 @@ import { KeranjangModule } from './keranjang/keranjang.module';
     DashboardModule,
     HashtagModule,
     KeranjangModule,
+    PesananModule,
   ],
   controllers: [],
   providers: [

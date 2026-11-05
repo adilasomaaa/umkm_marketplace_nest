@@ -15,7 +15,7 @@ export class CabangService {
         where: { userId: user.id },
       });
       if (!pemilikToko) {
-        throw new ForbiddenException('Toko Anda tidak ditemukan atau Anda bukan pemilik toko.');
+        throw new ForbiddenException('Toko Anda tidak ditemukan atau Anda bukan pemilik usaha.');
       }
       return pemilikToko.tokoId;
     }

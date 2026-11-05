@@ -4,7 +4,6 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { CreateUlasanDto } from './dto/create-ulasan.dto';
 import { UpdateUlasanDto } from './dto/update-ulasan.dto';
 import { PrismaService } from '@/prisma/prisma.service';
 import { QueryUlasanDto } from './dto/query-ulasan.dto';
@@ -12,14 +11,6 @@ import { QueryUlasanDto } from './dto/query-ulasan.dto';
 @Injectable()
 export class UlasanService {
   constructor(private prismaService: PrismaService) {}
-  async create(createUlasanDto: CreateUlasanDto) {
-    const ulasan = await this.prismaService.ulasan.create({
-      data: { ...createUlasanDto },
-    });
-
-    return ulasan;
-  }
-
   async findAll(query: QueryUlasanDto) {
     const { page, limit, search, produkId, tokoId, status, nilai } = query; // Destructure semua properti
     const skip = (page - 1) * limit;
