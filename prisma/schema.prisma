@@ -247,6 +247,7 @@ model Produk {
   kategori      Kategori?         @relation(fields: [kategoriId], references: [id], onDelete: Cascade)
   kategoriId    Int?
   status        VisibilitasProduk @default(tampilkan)
+  isUnggulan    Boolean           @default(false)
   createdAt     DateTime          @default(now())
   updatedAt     DateTime          @updatedAt
   produkCabangs ProdukCabang[]

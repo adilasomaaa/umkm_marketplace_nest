@@ -1,7 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ProdukService } from './produk.service';
 import { PrismaService } from '@/prisma/prisma.service';
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 
 describe('ProdukService', () => {
   let service: ProdukService;
@@ -15,8 +15,12 @@ describe('ProdukService', () => {
     },
     produk: {
       findUnique: jest.fn(),
+      findMany: jest.fn(),
+      count: jest.fn(),
       create: jest.fn(),
+      update: jest.fn(),
     },
+    $transaction: jest.fn((ops) => Promise.all(ops)),
   };
 
   beforeEach(async () => {
@@ -188,6 +192,75 @@ describe('ProdukService', () => {
       expect(mockPrismaService.produk.findUnique).toHaveBeenNthCalledWith(2, {
         where: { slug: 'produk-mantap-2' },
       });
+    });
+  });
+
+  describe('toggleUnggulan', () => {
+    it('should allow admin to toggle isUnggulan from false to true', async () => {
+      mockPrismaService.produk.findUnique.mockResolvedValue({ id: 1, tokoId: 4, isUnggulan: false });
+      mockPrismaService.produk.update.mockResolvedValue({ id: 1, tokoId: 4, isUnggulan: true });
+
+      const adminUser = { id: 1, roles: { name: 'admin' } };
+      const result = await service.toggleUnggulan(1, adminUser);
+
+      expect(result).toEqual({ id: 1, tokoId: 4, isUnggulan: true });
+      expect(mockPrismaService.produk.update).toHaveBeenCalledWith({
+        where: { id: 1 },
+        data: { isUnggulan: true },
+      });
+    });
+
+    it('should allow client to toggle isUnggulan for their own toko product', async () => {
+      mockPrismaService.produk.findUnique.mockResolvedValue({ id: 1, tokoId: 4, isUnggulan: false });
+      mockPrismaService.pemilikToko.findUnique.mockResolvedValue({ id: 9, tokoId: 4 });
+      mockPrismaService.produk.update.mockResolvedValue({ id: 1, tokoId: 4, isUnggulan: true });
+
+      const clientUser = { id: 2, roles: { name: 'client' } };
+      const result = await service.toggleUnggulan(1, clientUser);
+
+      expect(result).toEqual({ id: 1, tokoId: 4, isUnggulan: true });
+      expect(mockPrismaService.produk.update).toHaveBeenCalledWith({
+        where: { id: 1 },
+        data: { isUnggulan: true },
+      });
+    });
+
+    it('should throw ForbiddenException if client tries to toggle product of another toko', async () => {
+      mockPrismaService.produk.findUnique.mockResolvedValue({ id: 1, tokoId: 99, isUnggulan: false });
+      mockPrismaService.pemilikToko.findUnique.mockResolvedValue({ id: 9, tokoId: 4 });
+
+      const clientUser = { id: 2, roles: { name: 'client' } };
+
+      await expect(service.toggleUnggulan(1, clientUser)).rejects.toThrow(ForbiddenException);
+      expect(mockPrismaService.produk.update).not.toHaveBeenCalled();
+    });
+
+    it('should throw NotFoundException if produk does not exist', async () => {
+      mockPrismaService.produk.findUnique.mockResolvedValue(null);
+
+      const adminUser = { id: 1, roles: { name: 'admin' } };
+
+      await expect(service.toggleUnggulan(999, adminUser)).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('landing', () => {
+    it('should order produk with isUnggulan desc first before ulasans count and id', async () => {
+      mockPrismaService.produk.findMany.mockResolvedValue([]);
+      mockPrismaService.produk.count.mockResolvedValue(0);
+
+      await service.landing({ page: 1, limit: 10 } as any);
+
+      expect(mockPrismaService.produk.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { status: 'tampilkan' },
+          orderBy: [
+            { isUnggulan: 'desc' },
+            { ulasans: { _count: 'desc' } },
+            { id: 'desc' },
+          ],
+        }),
+      );
     });
   });
 });

@@ -2,7 +2,7 @@ import { PaginationQueryDto } from '@/common/dto/pagination-query.dto';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { VisibilitasProduk } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
-import { IsEnum, IsNumber, IsOptional } from 'class-validator';
+import { IsBoolean, IsEnum, IsNumber, IsOptional } from 'class-validator';
 
 export class QueryProdukDto extends PaginationQueryDto {
   @ApiPropertyOptional({
@@ -45,4 +45,16 @@ export class QueryProdukDto extends PaginationQueryDto {
     return value;
   })
   status?: VisibilitasProduk[];
+
+  @ApiPropertyOptional({
+    description: 'Filter produk unggulan',
+  })
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === 'true' || value === true) return true;
+    if (value === 'false' || value === false) return false;
+    return undefined;
+  })
+  @IsBoolean({ message: 'isUnggulan harus berupa boolean' })
+  isUnggulan?: boolean;
 }

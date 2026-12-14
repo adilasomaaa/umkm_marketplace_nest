@@ -76,7 +76,7 @@ export class ProdukService {
 
     if (thumbnail) {
       const fullPath = thumbnail.path;
-      const cleanedPath = fullPath.replace('public/', '');
+      const cleanedPath = fullPath.replace(/\\/g, '/').replace(/^public\//, '');
       data.thumbnail = cleanedPath;
     } else {
       throw new Error('Thumbnail is required');
@@ -108,7 +108,7 @@ export class ProdukService {
   }
 
   async findAll(query: QueryProdukDto, user?: any) {
-    const { page, limit, search, tokoId, cabangIds, kategoriId, status } =
+    const { page, limit, search, tokoId, cabangIds, kategoriId, status, isUnggulan } =
       query;
     const skip = (page - 1) * limit;
 
@@ -132,6 +132,10 @@ export class ProdukService {
       where.status = {
         in: status,
       };
+    }
+
+    if (isUnggulan !== undefined) {
+      where.isUnggulan = isUnggulan;
     }
 
     if (kategoriId) {
@@ -170,7 +174,7 @@ export class ProdukService {
           },
         },
         take: limit,
-        orderBy: { id: 'asc' },
+        orderBy: [{ isUnggulan: 'desc' }, { id: 'asc' }],
       }),
       this.prismaService.produk.count({ where }),
     ]);
@@ -195,7 +199,7 @@ export class ProdukService {
   }
 
   async landing(query: QueryProdukDto) {
-    const { page, limit, search, tokoId, cabangIds, kategoriId } = query;
+    const { page, limit, search, tokoId, cabangIds, kategoriId, isUnggulan } = query;
     const skip = (page - 1) * limit;
 
     const where: Prisma.ProdukWhereInput = {};
@@ -212,6 +216,10 @@ export class ProdukService {
     }
 
     where.status = 'tampilkan';
+
+    if (isUnggulan !== undefined) {
+      where.isUnggulan = isUnggulan;
+    }
 
     if (kategoriId) {
       where.kategoriId = kategoriId;
@@ -250,6 +258,9 @@ export class ProdukService {
         },
         take: limit,
         orderBy: [
+          {
+            isUnggulan: 'desc',
+          },
           {
             ulasans: {
               _count: 'desc',
@@ -390,7 +401,7 @@ export class ProdukService {
 
     if (thumbnail) {
       const fullPath = thumbnail.path;
-      const cleanedPath = fullPath.replace('public/', '');
+      const cleanedPath = fullPath.replace(/\\/g, '/').replace(/^public\//, '');
       updateData.thumbnail = cleanedPath;
       const oldPhotoPath = produk.thumbnail;
       if (
@@ -488,6 +499,17 @@ export class ProdukService {
       data: {
         ...updateData,
         slug,
+      },
+    });
+  }
+
+  async toggleUnggulan(id: number, user?: any) {
+    const produk = await this.findOne(id, user);
+
+    return this.prismaService.produk.update({
+      where: { id },
+      data: {
+        isUnggulan: !produk.isUnggulan,
       },
     });
   }

@@ -102,6 +102,19 @@ export class ProdukController {
     return ApiResponse.success('Data Produk berhasil diperbarui');
   }
 
+  @Patch(':id/unggulan')
+  @UseGuards(AuthGuard('jwt'))
+  @ApiBearerAuth('JWT-auth')
+  async toggleUnggulan(@Param('id') id: string, @Req() req: any) {
+    const result = await this.produkService.toggleUnggulan(+id, req.user);
+    return ApiResponse.successWithData(
+      result.isUnggulan
+        ? 'Produk berhasil dijadikan produk unggulan'
+        : 'Produk dihapus dari daftar produk unggulan',
+      result,
+    );
+  }
+
   @Delete(':id')
   @UseGuards(AuthGuard('jwt'))
   @ApiBearerAuth('JWT-auth')

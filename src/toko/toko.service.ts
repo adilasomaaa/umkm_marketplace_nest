@@ -295,7 +295,7 @@ export class TokoService {
 
     if (logo) {
       const fullPath = logo.path;
-      const cleanedPath = fullPath.replace('public/', '');
+      const cleanedPath = fullPath.replace(/\\/g, '/').replace(/^public\//, '');
       rest.logo = cleanedPath;
       const oldPhotoPath = toko.logo;
       if (

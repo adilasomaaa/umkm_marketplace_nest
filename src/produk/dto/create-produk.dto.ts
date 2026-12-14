@@ -1,7 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { VisibilitasProduk, StatusProduk } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
-import { IsNotEmpty, IsNumber, IsOptional, IsString, IsArray, ValidateNested, IsEnum } from 'class-validator';
+import { IsNotEmpty, IsNumber, IsOptional, IsString, IsArray, ValidateNested, IsEnum, IsBoolean } from 'class-validator';
 
 export class CabangStatusDto {
   @ApiProperty({ example: 1, description: 'Id Cabang' })
@@ -68,6 +68,16 @@ export class CreateProdukDto {
   @IsOptional()
   @IsString({ message: 'status harus berupa string' })
   status: VisibilitasProduk;
+
+  @ApiProperty({ example: false, description: 'Tandai sebagai produk unggulan', required: false })
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === 'true' || value === true) return true;
+    if (value === 'false' || value === false) return false;
+    return undefined;
+  })
+  @IsBoolean({ message: 'isUnggulan harus berupa boolean' })
+  isUnggulan?: boolean;
 
   @ApiProperty({ example: [1, 2], description: 'Daftar Hashtag Id', required: false })
   @IsOptional()
